@@ -1,0 +1,380 @@
+diff --git a/launcher/app/src/main/AndroidManifest.xml b/launcher/app/src/main/AndroidManifest.xml
+index ca18afa..83f8a9d 100644
+--- a/launcher/app/src/main/AndroidManifest.xml
++++ b/launcher/app/src/main/AndroidManifest.xml
+@@ -128,6 +128,12 @@
+                 <category android:name="android.intent.category.DEFAULT" />
+             </intent-filter>
+         </activity>
++        <activity
++            android:name=".SourcePanelActivity"
++            android:exported="false"
++            android:taskAffinity=""
++            android:launchMode="singleTask"
++            android:excludeFromRecents="true" />
+         <!-- Remote Settings button panel (settings_key_panel); own task so the app behind stays put.
+              No screenOrientation: a translucent activity may not request one on Android 8.0 (API 26),
+              which throws IllegalStateException in onCreate (#1122); a TV is landscape anyway. -->
+diff --git a/launcher/app/src/main/java/com/gathin/tvhome/AppAdapter.java b/launcher/app/src/main/java/com/gathin/tvhome/AppAdapter.java
+index 7ab30bf..0fb7817 100644
+--- a/launcher/app/src/main/java/com/gathin/tvhome/AppAdapter.java
++++ b/launcher/app/src/main/java/com/gathin/tvhome/AppAdapter.java
+@@ -66,7 +66,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+     }
+ 
+     static final class Entry {
+-        static final int APP = 0, HOME_SETTINGS = 1, CARD = 2, EMPTY = 3;
++        static final int APP = 0, HOME_SETTINGS = 1, CARD = 2, EMPTY = 3, LIBRARY = 4;
+ 
+         final int kind;
+         final String label;
+@@ -203,6 +203,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+     private final boolean animations;
+     private final boolean advancedEffects;
+     private final boolean showLibrary;
++    private final boolean compactHome;
++    private final boolean showLibraryTile;
+     /** Packages with a leanback entry at the last reload(): their tiles launch with the leanback category. */
+     private Set<String> leanbackPackages = new HashSet<>();
+     private final boolean showHomeSettings;
+@@ -232,8 +234,10 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+         this.libraryPreload = new HashSet<>(cfg.libraryApps);
+         this.animations = cfg.animations;
+         this.advancedEffects = cfg.animations && cfg.advancedEffects;
+-        this.showHomeSettings = cfg.showHomeSettingsShortcut;
+-        this.showLibrary = LibraryApps.showPill(cfg.appLibrary, cfg.libraryButton, cfg.showLibraryPill);
++        this.compactHome = cfg.compactHome;
++        this.showHomeSettings = !compactHome && cfg.showHomeSettingsShortcut;
++        this.showLibrary = !compactHome && LibraryApps.showPill(cfg.appLibrary, cfg.libraryButton, cfg.showLibraryPill);
++        this.showLibraryTile = compactHome && cfg.appLibrary;
+         this.reducedMotion = cfg.reducedMotion;
+         this.focusOvershoot = cfg.focusOvershoot;
+         this.rowsBelowDock = cfg.rowsBelowDock;
+@@ -286,6 +290,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+         for (ResolveInfo ri : found) {
+             if (ri.activityInfo == null) continue;
+             String pkg = ri.activityInfo.packageName;
++            if (compactHome && !favourites.contains(pkg)) continue;
+             if (pkg.equals(ctx.getPackageName()) || !ri.activityInfo.exported
+                     || !LibraryApps.visible(tvPackages.contains(pkg), hidden.contains(pkg), added.contains(pkg), removed.contains(pkg))) continue;
+             ComponentName component = new ComponentName(pkg, ri.activityInfo.name);
+@@ -313,6 +318,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+         }
+         Collections.sort(fresh, (a, b) -> {
+             // The owner's own order first; tiles it does not know (new installs) follow by the rule below.
++            if (compactHome) return Integer.compare(favourites.indexOf(a.pkg), favourites.indexOf(b.pkg));
+             int saved = Order.compare(savedRanks, a.component.flattenToShortString(), b.component.flattenToShortString());
+             if (saved != 0) return saved;
+             int fa = favourites.indexOf(a.pkg), fb = favourites.indexOf(b.pkg);
+@@ -342,6 +348,11 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+         }
+         items.clear();
+         items.addAll(fresh);
++        if (showLibraryTile) {
++            String label = appLabels.getOrDefault(ctx.getPackageName(), ctx.getString(R.string.app_library));
++            items.add(new Entry(Entry.LIBRARY, label, new ComponentName(ctx, "app-library"),
++                    null, ctx.getDrawable(R.drawable.ic_apps), null, 0));
++        }
+         notifyDataSetChanged();
+     }
+ 
+@@ -416,6 +427,11 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+         int width = parent.getWidth() > 0 ? parent.getWidth() : parent.getMeasuredWidth();
+         int inner = width - parent.getPaddingLeft() - parent.getPaddingRight();
+         int w = tileWidthPx(inner, parent.getHeight(), dockSize, rowsBelowDock, dockTitle, dockRow, density), h = tileHeightPx(w);
++        if (compactHome && inner > 0) {
++            int fit = (int) ((inner / dockSize - 16 * density) / FOCUS_SCALE);
++            w = Math.max(w, Math.min(Math.round(240 * density), fit));
++            h = tileHeightPx(w);
++        }
+         View card = v.findViewById(R.id.card);
+         ViewGroup.LayoutParams cardLp = card.getLayoutParams();
+         cardLp.width = w;
+@@ -434,8 +450,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+         name.setLayoutParams(nameLp);
+         // A sideways row would stretch a match_parent item across the whole screen: give it a grid column's width.
+         if (singleRow) v.getLayoutParams().width = inner / dockSize;
+-        if (uniformTiles) {
+-            // tvOS-style tile: a large centred mark, no caption inside the card.
++        if (uniformTiles || compactHome) {
++            // Centre marks when the card has no caption inside it.
+             View icon = v.findViewById(R.id.icon);
+             FrameLayout.LayoutParams iconLp = (FrameLayout.LayoutParams) icon.getLayoutParams();
+             iconLp.width = iconLp.height = Math.round(h * ICON_SHARE);
+@@ -507,9 +523,13 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+             h.icon.setImageDrawable(e.icon);
+             h.icon.setVisibility(View.VISIBLE);
+             h.label.setText(e.label);
+-            h.label.setVisibility(uniformTiles ? View.GONE : View.VISIBLE);
++            h.label.setVisibility(uniformTiles || compactHome ? View.GONE : View.VISIBLE);
+         }
+         h.card.setOnClickListener(v -> launch(e));
++        if (e.kind == Entry.LIBRARY) {
++            h.card.setOnLongClickListener(null);
++            return;
++        }
+         h.card.setOnLongClickListener(v -> {
+             if (tileMenu) {
+                 int pos = h.getBindingAdapterPosition();
+@@ -529,6 +549,10 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+     /** Opens the tile's activity by explicit component, with no extras: a card can name nothing else. */
+     @SuppressWarnings("deprecation")
+     private void launch(Entry e) {
++        if (e.kind == Entry.LIBRARY) {
++            listener.onLibraryRequested();
++            return;
++        }
+         if (e.kind == Entry.HOME_SETTINGS) {
+             ctx.startActivity(new Intent(ctx, HomeSettingsActivity.class)
+                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+@@ -572,6 +596,10 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+ 
+     boolean isLibraryAt(int position) { return showLibrary && position == items.size(); }
+ 
++    boolean isLibraryTileAt(int position) {
++        return position >= 0 && position < items.size() && items.get(position).kind == Entry.LIBRARY;
++    }
++
+     @Override public int getItemViewType(int position) { return isLibraryAt(position) ? 1 : 0; }
+ 
+     boolean containsPackage(String pkg) {
+@@ -609,10 +637,12 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+         return emptySlots > 0;
+     }
+ 
+-    /** Tiles that can be moved: everything but the "Default home" tile, which always stays last. */
++    /** Tiles that can be moved, excluding the fixed action at the end of the grid. */
+     int movableCount() {
+         int n = items.size();
+-        return n > 0 && items.get(n - 1).kind == Entry.HOME_SETTINGS ? n - 1 : n;
++        if (n == 0) return 0;
++        int kind = items.get(n - 1).kind;
++        return kind == Entry.HOME_SETTINGS || kind == Entry.LIBRARY ? n - 1 : n;
+     }
+ 
+     /** Keys of the movable tiles in their current order, for Order (empty dock slots are not tiles). */
+diff --git a/launcher/app/src/main/java/com/gathin/tvhome/Config.java b/launcher/app/src/main/java/com/gathin/tvhome/Config.java
+index 0d336c9..c6abc9f 100644
+--- a/launcher/app/src/main/java/com/gathin/tvhome/Config.java
++++ b/launcher/app/src/main/java/com/gathin/tvhome/Config.java
+@@ -279,6 +279,7 @@ final class Config {
+     final int clockWallpaperDim;
+     /** The clock screensaver's coloured glow; false leaves the clock on plain black, e.g. for an OLED (config.xml, clock_glow). */
+     final boolean clockGlow;
++    final boolean compactHome;
+     /** Every app in the dock's row, which scrolls sideways, and no grid below it (config.xml, single_row); needs dock_row. */
+     final boolean singleRow;
+     /** With single_row, the band runs behind every app in the row, not only the dock apps (config.xml, dock_band_all). */
+@@ -299,7 +300,7 @@ final class Config {
+                    boolean handleViewInputs, boolean tileMenu, boolean dockEvenPadding, boolean dockBand, boolean cinematicDots, boolean cinematicWhiteFocus, boolean wifiStatusColor, int cinematicScrim, int cinematicArt,
+                    Map<String, Set<String>> wallpaperMoods, boolean gamepadPassthrough, boolean consumeVolumeKeys, boolean volumePausesFilter, boolean homeIgnoreChannelKeys, boolean powerOnHome, boolean homeLongPressHome, boolean wifiStatusWarnings, List<String> topBarApps, boolean showGreeting, boolean headerWhite, boolean clockWallpaper, int clockWallpaperDim, boolean clockGlow, String glassStyle, boolean singleRow, boolean dockBandAll, boolean lunarDate, int lunarUtcOffset, boolean dateBelowClock, boolean vpnPill, String locale, boolean powerOnHomeAlways, boolean inputsConnectedOnly, boolean inputsCecStateOnly,
+                    int openOnStartNetworkWait, boolean openOnStartOnWake, boolean iconOnlyVpn, String clockFormat, boolean backOpensClock, boolean glowSnap,
+-                   boolean settingsKeyClearTask) {
++                   boolean settingsKeyClearTask, boolean compactHome) {
+         this.handleViewInputs = handleViewInputs;
+         this.tileMenu = tileMenu;
+         this.inputKeycodes = inputKeycodes;
+@@ -414,6 +415,7 @@ final class Config {
+         this.clockWallpaper = clockWallpaper;
+         this.clockWallpaperDim = clockWallpaperDim;
+         this.clockGlow = clockGlow;
++        this.compactHome = compactHome;
+         this.singleRow = singleRow;
+         this.dockBandAll = dockBandAll;
+         this.glowStyle = glowStyle(glowStyle);
+@@ -499,6 +501,7 @@ final class Config {
+         boolean showStats = res.getBoolean(R.bool.show_stats);
+         String gameDay = res.getString(R.string.game_day).trim();
+         boolean library = res.getBoolean(R.bool.app_library);
++        boolean compactHome = res.getBoolean(R.bool.compact_home);
+         boolean librarySelection = res.getBoolean(R.bool.app_library_selection);
+         boolean libraryOkOpens = res.getBoolean(R.bool.library_ok_opens);
+         boolean uniformTiles = res.getBoolean(R.bool.uniform_tiles);
+@@ -618,6 +621,7 @@ final class Config {
+             library = bool(json, "app_library", library);
+             librarySelection = bool(json, "app_library_selection", librarySelection);
+             libraryOkOpens = bool(json, "library_ok_opens", libraryOkOpens);
++            compactHome = bool(json, "compact_home", compactHome);
+             uniformTiles = bool(json, "uniform_tiles", uniformTiles);
+             background = color(json, "background_color", background);
+             skyIntensity = integer(json, "sky_intensity", skyIntensity, 0, 100);
+@@ -732,7 +736,7 @@ final class Config {
+                 Math.max(0, Math.min(90, clockWallpaperDim)), clockGlow, glassStyle, singleRow && dockRow, dockBandAll, lunar, lunarOffset,
+                 dateBelowClock, vpnPill, locale, powerOnHomeAlways, inputsConnectedOnly, inputsCecStateOnly,
+                 Math.max(0, Math.min(600, openOnStartNetworkWait)), openOnStartOnWake, iconOnlyVpn, clockFormat, backOpensClock, glowSnap,
+-                settingsKeyClearTask);
++                settingsKeyClearTask, compactHome);
+     }
+ 
+     /**
+diff --git a/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java b/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
+index 717aa15..587e222 100644
+--- a/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
++++ b/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
+@@ -183,6 +183,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+     private boolean advancedEffects;
+     private TextView greeting;
+     private View clockBlock;
++    private boolean compactHome;
+     private View btnInputs;
+     /** config show_inputs_pill: false keeps the Inputs pill hidden even when the TV has inputs. */
+     private boolean showInputsPill = true;
+@@ -466,6 +467,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+         clockFormat = cfg.clockFormat;
+         ClockFormat.apply(getWindow().getDecorView(), clockFormat);
+         homeHoldAppKeys = RemoteKeys.parseHoldAppKeys(cfg.appKeys);
++        compactHome = cfg.compactHome;
+         appLibrarySelection = cfg.appLibrarySelection;
+         libraryOkOpens = cfg.libraryOkOpens;
+         // restore_key_services: after a force stop, put back the remote's accessibility helpers that Android took
+@@ -545,6 +547,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+         if (!cfg.dockTitle) hero.setVisibility(View.GONE);
+         greeting = findViewById(R.id.greeting);
+         clockBlock = findViewById(R.id.leftBlock);
++        if (compactHome) clockBlock.setVisibility(View.INVISIBLE);
+         clockRefresh = new ClockRefresh(clockBlock);
+         greetingColor = greeting.getCurrentTextColor();
+         if (!cfg.showGreeting) greeting.setVisibility(View.GONE);
+@@ -723,6 +726,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+             if (MainActivity.this.dockRow && cfg.dockTitle && rowsBelowDock > 0) want = Math.max(want, (int) (AppAdapter.TITLE_ROOM_DP * density));
+             // No dock to push down: the grid starts at the top, with room for the first row's zoom and glass.
+             if (!MainActivity.this.dockRow) want = (int) (AppAdapter.TOP_ROOM_DP * density);
++            if (compactHome) want = Math.max(want, (h - Math.round(400 * density)) / 2);
+             // A single row never shows the names under its tiles (the title above the row names the app), so the
+             // 7dp gap and 22dp label item_app.xml keeps for them would only lift the row: sit it that much lower.
+             if (singleRow && !cfg.alwaysShowNames) want += (int) (29 * density);
+@@ -2637,6 +2641,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+     private void focusLibrary() {
+         cancelPendingFocusScroll();
+         int position = adapter.appCount();
++        if (adapter.isLibraryTileAt(position - 1)) {
++            libraryFocusPending = false;
++            focusTile(position - 1);
++            return;
++        }
+         if (!adapter.isLibraryAt(position)) return;
+         RecyclerView.ViewHolder holder = grid.findViewHolderForAdapterPosition(position);
+         if (holder != null) {
+@@ -2728,6 +2737,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+     private final Runnable clockCheck = this::updateClockVisibility;
+ 
+     private void updateClockVisibility() {
++        if (compactHome) return;
+         boolean valid = System.currentTimeMillis() >= TIME_VALID_AFTER_MS;
+         clockBlock.setVisibility(valid ? View.VISIBLE : View.INVISIBLE);
+         handler.removeCallbacks(clockCheck);
+@@ -3298,17 +3308,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+     /** The TV's own source-selection panel, for TVs that have no TvInputManager (TCL Android TV 9): a
+      *  service, or an activity on sets whose panel is a dialog (BYINTEK U4's QuickSourceActivity). */
+     private void openSourcePanel() {
+-        Intent i = new Intent(sourcePanelAction);
+-        ComponentName c = ComponentName.unflattenFromString(sourcePanelService);
+-        if (c != null) i.setComponent(c);
+-        int eq = sourcePanelExtra.indexOf('=');
+-        if (eq > 0) {
+-            try {
+-                i.putExtra(sourcePanelExtra.substring(0, eq).trim(),
+-                        Integer.parseInt(sourcePanelExtra.substring(eq + 1).trim()));
+-            } catch (NumberFormatException ignored) {
+-            }
+-        }
++        Intent i = SourcePanelActivity.panelIntent(sourcePanelService, sourcePanelAction, sourcePanelExtra);
+         try {
+             if (getPackageManager().resolveActivity(i, 0) != null) {
+                 startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+diff --git a/launcher/app/src/main/res/values/config.xml b/launcher/app/src/main/res/values/config.xml
+index 71c3487..5881d73 100644
+--- a/launcher/app/src/main/res/values/config.xml
++++ b/launcher/app/src/main/res/values/config.xml
+@@ -430,6 +430,8 @@
+ 
+     <!-- Installed launchable apps, including ordinary Android apps. Also settable in config.json. -->
+     <bool name="app_library">false</bool>
++    <!-- Only the configured dock apps, then a library tile, with the header clock hidden. Theme: compact_home. -->
++    <bool name="compact_home">false</bool>
+     <!-- Every app tile is its icon on a card tinted from that icon, name only under the focused tile,
+          instead of each app's own banner. Off by default; a theme can set "uniform_tiles": true. -->
+     <bool name="uniform_tiles">false</bool>
+diff --git a/launcher/app/src/main/java/com/gathin/tvhome/SourcePanelActivity.java b/launcher/app/src/main/java/com/gathin/tvhome/SourcePanelActivity.java
+new file mode 100644
+index 0000000..25e4d9f
+--- /dev/null
++++ b/launcher/app/src/main/java/com/gathin/tvhome/SourcePanelActivity.java
+@@ -0,0 +1,77 @@
++package com.gathin.tvhome;
++
++import android.app.Activity;
++import android.content.ActivityNotFoundException;
++import android.content.ComponentName;
++import android.content.Intent;
++import android.os.Bundle;
++import android.view.View;
++import android.widget.Toast;
++
++/** Opens the vendor picker over an opaque window so the previous player can release its decoder. */
++public class SourcePanelActivity extends Activity {
++    private static final long PLAYER_STOP_DELAY_MS = 200;
++    private final Runnable openPanel = this::openPanel;
++    private boolean opened;
++
++    @Override
++    protected void onCreate(Bundle savedInstanceState) {
++        super.onCreate(savedInstanceState);
++        if (savedInstanceState != null) {
++            finish();
++            return;
++        }
++        setContentView(new View(this));
++    }
++
++    @Override
++    protected void onResume() {
++        super.onResume();
++        // The vendor panel is in its own task. Back from it resumes this activity.
++        if (opened) finish();
++    }
++
++    @Override
++    public void onWindowFocusChanged(boolean focused) {
++        super.onWindowFocusChanged(focused);
++        View decor = getWindow().getDecorView();
++        decor.removeCallbacks(openPanel);
++        if (focused && !opened && !isFinishing()) {
++            // Start from the opaque window rather than leaving the previous app under the translucent picker.
++            decor.postDelayed(openPanel, PLAYER_STOP_DELAY_MS);
++        }
++    }
++
++    @Override
++    protected void onPause() {
++        getWindow().getDecorView().removeCallbacks(openPanel);
++        super.onPause();
++    }
++
++    private void openPanel() {
++        Config cfg = Config.load(this);
++        Intent intent = panelIntent(cfg.sourcePanelService, cfg.sourcePanelAction, cfg.sourcePanelExtra);
++        try {
++            opened = true;
++            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
++        } catch (ActivityNotFoundException | SecurityException e) {
++            Toast.makeText(this, R.string.not_available, Toast.LENGTH_SHORT).show();
++            finish();
++        }
++    }
++
++    static Intent panelIntent(String service, String action, String extra) {
++        Intent intent = new Intent(action);
++        ComponentName component = ComponentName.unflattenFromString(service);
++        if (component != null) intent.setComponent(component);
++        int equals = extra.indexOf('=');
++        if (equals > 0) {
++            try {
++                intent.putExtra(extra.substring(0, equals).trim(),
++                        Integer.parseInt(extra.substring(equals + 1).trim()));
++            } catch (NumberFormatException ignored) {
++            }
++        }
++        return intent;
++    }
++}

@@ -1,0 +1,4 @@
+# SMART_TV Hi3751V350, Android 14. Pacotes confirmados no aparelho.
+com.cvte.industries        # Receptor de publicidade e serviço de notificações CVTE
+com.cvte.tv.pictorial      # Protetor de tela com publicidade e telemetria
+com.google.android.feedback # Relatórios de feedback do Google

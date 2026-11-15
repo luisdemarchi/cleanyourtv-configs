@@ -1,0 +1,29 @@
+{
+  "compact_home": true,
+  "columns": 3,
+  "dock_row": false,
+  "dock_title": false,
+  "always_show_names": true,
+  "background_color": "#10141C",
+  "ambient_glow": false,
+  "dock_apps": [
+    "com.amazon.amazonvideo.livingroom",
+    "com.apple.atve.androidtv.appletv",
+    "com.disney.disneyplus"
+  ],
+  "app_library": true,
+  "library_ok_opens": true,
+  "library_excluded_apps": [
+    "com.android.traceur"
+  ],
+  "hidden_apps": [
+    "com.android.traceur"
+  ],
+  "app_labels": [
+    "com.amazon.amazonvideo.livingroom=Prime Video",
+    "com.apple.atve.androidtv.appletv=Apple TV",
+    "com.disney.disneyplus=Disney+",
+    "com.gathin.tvhome=Outros"
+  ],
+  "launcher_settings_button": false
+}
