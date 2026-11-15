@@ -1,5 +1,7 @@
 {
   "app_keys": [
-    "scan:1083:com.gathin.tvhome/.SourcePanelActivity"
+    "scan:1083:com.gathin.tvhome/.SourcePanelActivity",
+    "scan:1118:home",
+    "scan:1119:home"
   ]
 }

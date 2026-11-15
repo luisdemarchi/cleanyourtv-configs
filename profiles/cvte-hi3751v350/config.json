@@ -8,7 +8,9 @@
   "ambient_glow": false,
   "source_panel_service": "com.cvte.tv.globalui/.InputSourceActivity",
   "app_keys": [
-    "scan:1083:inputs"
+    "scan:1083:inputs",
+    "scan:1118:home",
+    "scan:1119:home"
   ],
   "dock_apps": [
     "com.amazon.amazonvideo.livingroom",
