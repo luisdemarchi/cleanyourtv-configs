@@ -1,8 +1,29 @@
+diff --git a/launcher/app/build.gradle b/launcher/app/build.gradle
+index 80a9d39..16ac1d0 100644
+--- a/launcher/app/build.gradle
++++ b/launcher/app/build.gradle
+@@ -11,6 +11,8 @@ android {
+         // Xiaomi: docs/devices/xiaomi-mitv-aetp0-dofus.md (com.ts.launcher).
+         // ColorOS TV: docs/devices/oppo-k9-55-oppocnm632.md (com.oneplus.tv.launcher2).
+         applicationId providers.gradleProperty('launcherApplicationId').getOrElse('com.gathin.tvhome')
++        // Opt in on firmware that resolves Home before credential storage is unlocked.
++        manifestPlaceholders.directBootHome = providers.gradleProperty('directBootHome').getOrElse('false')
+         minSdk 26
+         targetSdk 34
+         versionCode 14
 diff --git a/launcher/app/src/main/AndroidManifest.xml b/launcher/app/src/main/AndroidManifest.xml
-index ca18afa..83f8a9d 100644
+index ca18afa..59ace16 100644
 --- a/launcher/app/src/main/AndroidManifest.xml
 +++ b/launcher/app/src/main/AndroidManifest.xml
-@@ -128,6 +128,12 @@
+@@ -80,6 +80,7 @@
+ 
+         <activity
+             android:name=".MainActivity"
++            android:directBootAware="${directBootHome}"
+             android:exported="true"
+             android:launchMode="singleTask"
+             android:stateNotNeeded="true"
+@@ -128,6 +129,12 @@
                  <category android:name="android.intent.category.DEFAULT" />
              </intent-filter>
          </activity>
@@ -208,10 +229,67 @@ index 0d336c9..c6abc9f 100644
  
      /**
 diff --git a/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java b/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
-index 717aa15..587e222 100644
+index 717aa15..9b75c1c 100644
 --- a/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
 +++ b/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
-@@ -183,6 +183,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+@@ -46,6 +46,7 @@ import android.os.Handler;
+ import android.os.HandlerThread;
+ import android.os.Looper;
+ import android.os.SystemClock;
++import android.os.UserManager;
+ import android.provider.Settings;
+ import android.text.SpannableString;
+ import android.text.Spanned;
+@@ -95,11 +96,46 @@ import java.util.Set;
+  * tvOS style home: black, a pinned dock row, an app grid, and one glass highlight that springs between tiles.
+  */
+ public class MainActivity extends Activity implements AppAdapter.TileListener {
++    private BroadcastReceiver unlockReceiver;
++    private boolean waitingForUnlock;
++
++    private static boolean userUnlocked(Context context) {
++        UserManager users = context.getSystemService(UserManager.class);
++        return users == null || users.isUserUnlocked();
++    }
++
+     @Override
+-    protected void attachBaseContext(android.content.Context base) {
+-        super.attachBaseContext(LauncherLocale.wrap(base));   // locale
++    protected void attachBaseContext(Context base) {
++        // LauncherLocale loads the user's configuration from credential protected storage.
++        waitingForUnlock = !userUnlocked(base);
++        super.attachBaseContext(waitingForUnlock ? base : LauncherLocale.wrap(base));
++    }
++
++    private void waitForUnlock() {
++        // Keep the Home task in place without reading any settings or starting any work before unlock.
++        getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
++        unlockReceiver = new BroadcastReceiver() {
++            @Override
++            public void onReceive(Context context, Intent intent) {
++                if (Intent.ACTION_USER_UNLOCKED.equals(intent.getAction())) finishUnlockWait();
++            }
++        };
++        IntentFilter filter = new IntentFilter(Intent.ACTION_USER_UNLOCKED);
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
++            registerReceiver(unlockReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
++        } else {
++            registerReceiver(unlockReceiver, filter);
++        }
++        // Unlock can happen after attachBaseContext but before the receiver was registered.
++        finishUnlockWait();
+     }
+ 
++    private void finishUnlockWait() {
++        if (unlockReceiver == null || !userUnlocked(this)) return;
++        unregisterReceiver(unlockReceiver);
++        unlockReceiver = null;
++        recreate();
++    }
+ 
+     private static final int LAUNCHER_SETTINGS_REQUEST = 42;
+     /** Sent by QuickSettingsActivity: open Launcher settings from here so Home rebuilds when they close. */
+@@ -183,6 +219,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      private boolean advancedEffects;
      private TextView greeting;
      private View clockBlock;
@@ -219,7 +297,18 @@ index 717aa15..587e222 100644
      private View btnInputs;
      /** config show_inputs_pill: false keeps the Inputs pill hidden even when the TV has inputs. */
      private boolean showInputsPill = true;
-@@ -466,6 +467,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+@@ -458,6 +495,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
++        if (waitingForUnlock) {
++            waitForUnlock();
++            return;
++        }
+         setContentView(R.layout.activity_main);
+         density = getResources().getDisplayMetrics().density;
+         // config.xml, overlaid by config.json from a pushed theme (see Config and tools/theme.sh).
+@@ -466,6 +507,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
          clockFormat = cfg.clockFormat;
          ClockFormat.apply(getWindow().getDecorView(), clockFormat);
          homeHoldAppKeys = RemoteKeys.parseHoldAppKeys(cfg.appKeys);
@@ -227,7 +316,7 @@ index 717aa15..587e222 100644
          appLibrarySelection = cfg.appLibrarySelection;
          libraryOkOpens = cfg.libraryOkOpens;
          // restore_key_services: after a force stop, put back the remote's accessibility helpers that Android took
-@@ -545,6 +547,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+@@ -545,6 +587,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
          if (!cfg.dockTitle) hero.setVisibility(View.GONE);
          greeting = findViewById(R.id.greeting);
          clockBlock = findViewById(R.id.leftBlock);
@@ -235,7 +324,7 @@ index 717aa15..587e222 100644
          clockRefresh = new ClockRefresh(clockBlock);
          greetingColor = greeting.getCurrentTextColor();
          if (!cfg.showGreeting) greeting.setVisibility(View.GONE);
-@@ -723,6 +726,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+@@ -723,6 +766,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
              if (MainActivity.this.dockRow && cfg.dockTitle && rowsBelowDock > 0) want = Math.max(want, (int) (AppAdapter.TITLE_ROOM_DP * density));
              // No dock to push down: the grid starts at the top, with room for the first row's zoom and glass.
              if (!MainActivity.this.dockRow) want = (int) (AppAdapter.TOP_ROOM_DP * density);
@@ -243,7 +332,85 @@ index 717aa15..587e222 100644
              // A single row never shows the names under its tiles (the title above the row names the app), so the
              // 7dp gap and 22dp label item_app.xml keeps for them would only lift the row: sit it that much lower.
              if (singleRow && !cfg.alwaysShowNames) want += (int) (29 * density);
-@@ -2637,6 +2641,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+@@ -1055,6 +1099,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+     @Override
+     protected void onNewIntent(Intent intent) {
+         super.onNewIntent(intent);
++        if (waitingForUnlock) {
++            setIntent(intent);
++            return;
++        }
+         if (openLauncherSettingsIfAsked(intent)) return;
+         if (openLibraryIfAsked(intent)) return;
+         if (openInputsIfAsked(intent)) return;
+@@ -1075,6 +1123,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+     @Override
+     protected void onStart() {
+         super.onStart();
++        if (waitingForUnlock) return;
+         stopped = false;
+         started = true;
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+@@ -1090,6 +1139,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+     @Override
+     protected void onResume() {
+         super.onResume();
++        if (waitingForUnlock) return;
+         resumed = true;
+         // A festival that started or ended while Home was in the background: rebuild with or without it.
+         if (festive != festival.active(LocalDate.now())) {
+@@ -1295,6 +1345,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+     @Override
+     public void onUserInteraction() {
+         super.onUserInteraction();
++        if (waitingForUnlock) return;
+         restartIdleClock();
+     }
+ 
+@@ -1306,6 +1357,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+     @Override
+     protected void onPause() {
+         super.onPause();
++        if (waitingForUnlock) return;
+         resumed = false;
+         // No UP reaches a paused Home, so a vendor-key hold it saw go down would still open its app later.
+         // Only Home's own share is dropped: a key service that saw the same DOWN keeps its hold.
+@@ -1335,6 +1387,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+     @Override
+     protected void onStop() {
+         super.onStop();
++        if (waitingForUnlock) return;
+         started = false;
+         unregisterReceiver(timeReceiver);
+         clockRefresh.stop();
+@@ -1368,6 +1421,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+     @Override
+     public void onWindowFocusChanged(boolean hasFocus) {
+         super.onWindowFocusChanged(hasFocus);
++        if (waitingForUnlock) return;
+         if (hasFocus) {
+             startPendingSettingsReorder();
+             if (libraryFocusPending && appLibrary == null) focusLibrary();
+@@ -1386,6 +1440,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+     @Override
+     protected void onDestroy() {
+         super.onDestroy();
++        if (waitingForUnlock) {
++            if (unlockReceiver != null) unregisterReceiver(unlockReceiver);
++            return;
++        }
+         ViewTreeObserver tree = getWindow().getDecorView().getViewTreeObserver();
+         if (tree.isAlive()) tree.removeOnGlobalFocusChangeListener(glassFocusListener);
+         RemoteKeys.release(this);
+@@ -1438,6 +1496,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+      */
+     @Override
+     public boolean dispatchKeyEvent(KeyEvent event) {
++        if (waitingForUnlock) return super.dispatchKeyEvent(event);
+         if (homeIgnoreChannelKeys && RemoteKeys.isChannelKey(event.getKeyCode())) return true;
+         // Vendor keys (TCL Netflix button, 4062) never reach the key services, only the focused window, so their
+         // "hold:" entries run here too or nowhere. Only while resumed: onPause releases Home's holds, and a DOWN
+@@ -2637,6 +2696,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      private void focusLibrary() {
          cancelPendingFocusScroll();
          int position = adapter.appCount();
@@ -255,7 +422,7 @@ index 717aa15..587e222 100644
          if (!adapter.isLibraryAt(position)) return;
          RecyclerView.ViewHolder holder = grid.findViewHolderForAdapterPosition(position);
          if (holder != null) {
-@@ -2728,6 +2737,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+@@ -2728,6 +2792,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      private final Runnable clockCheck = this::updateClockVisibility;
  
      private void updateClockVisibility() {
@@ -263,7 +430,7 @@ index 717aa15..587e222 100644
          boolean valid = System.currentTimeMillis() >= TIME_VALID_AFTER_MS;
          clockBlock.setVisibility(valid ? View.VISIBLE : View.INVISIBLE);
          handler.removeCallbacks(clockCheck);
-@@ -3298,17 +3308,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
+@@ -3298,17 +3363,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      /** The TV's own source-selection panel, for TVs that have no TvInputManager (TCL Android TV 9): a
       *  service, or an activity on sets whose panel is a dialog (BYINTEK U4's QuickSourceActivity). */
      private void openSourcePanel() {

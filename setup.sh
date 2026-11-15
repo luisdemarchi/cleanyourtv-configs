@@ -102,7 +102,11 @@ python3 -m venv "$src/tools/venv"
 "$src/tools/venv/bin/pip" --disable-pip-version-check install -r "$src/tools/requirements.txt"
 
 input=0
-if [[ "$profile" == cvte-hi3751v350 ]]; then input=1; fi
+direct_boot=false
+if [[ "$profile" == cvte-hi3751v350 ]]; then
+  input=1
+  direct_boot=true
+fi
 if [[ "$experimental" == 1 ]]; then
   mkdir "$work/theme"
   python3 - "$profile_dir/config.json" "$profile_dir/input-experimental.json" "$work/theme/config.json" <<'PY'
@@ -118,7 +122,7 @@ PY
   profile_dir="$work/theme"
 fi
 export TV_HOST="$address" TV_ADB_BINARY="$adb_bin"
-STOCK_LAUNCHER=none SKIP_BUILD=0 INPUT_KEY_SERVICE="$input" HOME_KEY_SERVICE=0 \
+ORG_GRADLE_PROJECT_directBootHome="$direct_boot" STOCK_LAUNCHER=none SKIP_BUILD=0 INPUT_KEY_SERVICE="$input" HOME_KEY_SERVICE=0 \
   RESTORE_KEY_SERVICES="$input" "$src/launcher/build-and-install.sh"
 "$src/tools/theme.sh" "$profile_dir"
 printf 'Perfil aplicado: %s. Aperte Home no controle para abrir o CleanYourTV.\n' "$profile"
