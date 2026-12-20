@@ -2,6 +2,26 @@
 
 Complemento local para a CVTE SMART_TV Hi3751V350 / Hi3751V352E_DMO com Android 14. Preserva o CleanYourTV instalado e os dados do Netflix.
 
+## Retorno à TV digital na versão 1.7
+
+Na placa testada, a tela azul apareceu quando o aplicativo da TV abriu o canal analógico 1. A lista tinha oito canais digitais e nenhum analógico. Ao selecionar um canal digital, o sintonizador voltou a indicar sinal normal. O motivo da troca inicial ainda é desconhecido.
+
+Ao abrir a tela inicial, o complemento verifica se a entrada anterior era a TV digital. Quando a tela inicial dá lugar diretamente à TV, ele espera 1,8 segundo pela escolha da entrada e verifica o resultado uma vez. Se a TV abriu no analógico (0), a última fonte de TV registrada continua sendo o digital (21) e a TV ainda tem o foco, o complemento pede ao aplicativo da fabricante que retome o digital com `sourceid=21`. A escolha do canal continua a cargo da TV.
+
+A verificação vale para as teclas Home, Netflix e YouTube e para o ícone Televisão. Outra janela, uma tecla durante a espera ou a tela desligada cancelam a tentativa. O complemento preserva o HDMI e as escolhas feitas no seletor de entradas. Se a TV já estiver no digital e perder o sinal, o complemento não troca de canal. A verificação funciona sem o Mac, sem permissões adicionais, sem busca de canais e sem consultas periódicas.
+
+Para validar, comece em um canal digital com imagem. Use o mesmo botão para abrir e fechar o menu, primeiro com Home, depois com cada botão de mídia. Repita escolhendo Televisão com OK. Confira o número do canal e a imagem após cada retorno. A presença da tela da TV, sozinha, não confirma a sintonia.
+
+O teste local reproduz as combinações de entrada sem alterar uma TV. Execute nesta pasta com JDK 17.
+
+```sh
+mkdir -p build/tests
+javac --release 17 -d build/tests src/br/com/casatv/remote/ReturnPath.java test/ReturnPathTest.java
+java -cp build/tests br.com.casatv.remote.ReturnPathTest
+```
+
+## Navegação na Netflix
+
 O Netflix `com.netflix.mediaclient` 9.13.0 instalado neste aparelho oferece a interface móvel. Na tela de perfis, o foco de teclado entra no GridView, mas as setas e OK deixam os perfis sem seleção. O complemento escolhe elementos clicáveis da árvore de acessibilidade, mostra uma borda branca, move a seleção por posição e executa `ACTION_CLICK` ao apertar OK. Voltar continua sendo tratado pelo aplicativo. A árvore e a borda são usadas apenas enquanto o Netflix está em primeiro plano. Os demais aplicativos recebem as teclas normalmente.
 
 Na versão 1.5, quando um botão largo fica logo abaixo da seleção, a diferença entre os centros horizontais tem menos peso. Nos detalhes de um título, isso permite chegar a **Assistir** pela seta para baixo, mesmo quando **Minha lista** está alinhada com a seleção duas linhas abaixo.

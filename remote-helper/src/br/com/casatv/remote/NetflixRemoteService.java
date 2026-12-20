@@ -38,6 +38,7 @@ public final class NetflixRemoteService extends AccessibilityService {
     private FocusRing ring;
     private WindowManager windows;
     private BroadcastReceiver wake;
+    private TvReturn tvReturn;
     private boolean navigating;
     private boolean pagingUp;
     private boolean repeatUp;
@@ -59,12 +60,16 @@ public final class NetflixRemoteService extends AccessibilityService {
     protected void onServiceConnected() {
         RestoreReceiver.restore(this);
         windows = getSystemService(WindowManager.class);
+        if (tvReturn == null && TvReturn.supported()) tvReturn = new TvReturn(this);
         wake = new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) {
+                if (tvReturn != null) tvReturn.reset();
+                if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) return;
                 RestoreReceiver.restore(context);
             }
         };
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(wake, filter, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(wake, filter);
         refreshSelection();
@@ -77,6 +82,9 @@ public final class NetflixRemoteService extends AccessibilityService {
         if (source == null || getPackageName().contentEquals(source)) return;
         if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                 && "com.gathin.tvhome".contentEquals(source)) RestoreReceiver.restore(this);
+        if (tvReturn != null && event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            tvReturn.window(source, event.getClassName());
+        }
         if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                 && !NETFLIX.contentEquals(source)) return;
         if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
@@ -93,6 +101,7 @@ public final class NetflixRemoteService extends AccessibilityService {
 
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
+        if (tvReturn != null && event.getAction() == KeyEvent.ACTION_DOWN) tvReturn.userInput();
         // This is a fallback, never a second HOME for the same press.
         if (event.getScanCode() == 1118 || event.getScanCode() == 1119) {
             if (RestoreReceiver.launcherHandlesMediaKeys(this)) return false;
@@ -407,7 +416,11 @@ public final class NetflixRemoteService extends AccessibilityService {
         ring = null;
     }
 
-    @Override public void onInterrupt() { cancelPage(); hideRing(); }
+    @Override public void onInterrupt() {
+        if (tvReturn != null) tvReturn.reset();
+        cancelPage();
+        hideRing();
+    }
 
     @Override
     protected void dump(FileDescriptor descriptor, PrintWriter out, String[] args) {
@@ -431,6 +444,7 @@ public final class NetflixRemoteService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        if (tvReturn != null) tvReturn.close();
         handler.removeCallbacksAndMessages(null);
         hideRing();
         if (wake != null) unregisterReceiver(wake);
