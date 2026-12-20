@@ -25,6 +25,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import java.io.FileDescriptor;
 import java.io.PrintWriter;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 
 public final class NetflixRemoteService extends AccessibilityService {
@@ -38,6 +39,21 @@ public final class NetflixRemoteService extends AccessibilityService {
     private WindowManager windows;
     private BroadcastReceiver wake;
     private boolean navigating;
+    private boolean pagingUp;
+    private boolean repeatUp;
+    private String openedCard;
+    private boolean returningToGrid;
+    private final Runnable afterPage = () -> {
+        pagingUp = false;
+        refreshSelection(true);
+    };
+
+    // The catalogue contains a vertical grid with one horizontal grid per row.
+    // The fixed toolbar and bottom navigation are siblings of the outer grid.
+    private static final class Targets extends ArrayList<AccessibilityNodeInfo> {
+        final BitSet inGrid = new BitSet();
+        final BitSet inRow = new BitSet();
+    }
 
     @Override
     protected void onServiceConnected() {
@@ -66,6 +82,9 @@ public final class NetflixRemoteService extends AccessibilityService {
         if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                 && !NETFLIX.contentEquals(source)) {
             hideRing();
+            cancelPage();
+            openedCard = null;
+            returningToGrid = false;
         }
         // One coalesced update per burst of UI events; no periodic work or network access.
         handler.removeCallbacks(refresh);
@@ -90,6 +109,10 @@ public final class NetflixRemoteService extends AccessibilityService {
             return true;
         }
         int key = event.getKeyCode();
+        if (key == KeyEvent.KEYCODE_BACK) {
+            cancelPage();
+            if (event.getAction() == KeyEvent.ACTION_DOWN) returningToGrid = openedCard != null;
+        }
         boolean direction = key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT
                 || key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN;
         boolean activate = key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER
@@ -101,7 +124,14 @@ public final class NetflixRemoteService extends AccessibilityService {
             hideRing();
             return false;
         }
-        List<AccessibilityNodeInfo> targets = targets(root);
+        if (pagingUp) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && !event.isCanceled()) {
+                repeatUp = key == KeyEvent.KEYCODE_DPAD_UP;
+            }
+            recycle(root);
+            return true;
+        }
+        Targets targets = targets(root);
         if (targets.isEmpty()) {
             recycle(root);
             return false;
@@ -114,20 +144,14 @@ public final class NetflixRemoteService extends AccessibilityService {
                     AccessibilityNodeInfo target = targets.get(current < 0 ? 0 : current);
                     select(target, root.getWindowId());
                     boolean clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                    if (clicked && targets.inRow.get(Math.max(0, current))) {
+                        openedCard = selectionKey;
+                        returningToGrid = false;
+                    }
                     Log.i(RestoreReceiver.TAG, "Remote OK; semantic click=" + clicked);
                 }
             } else {
-                int next = current < 0 ? 0 : nextTarget(targets, current, key);
-                if (next >= 0) {
-                    targets.get(next).performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId());
-                    select(targets.get(next), root.getWindowId());
-                    Log.i(RestoreReceiver.TAG, "Remote direction=" + key + "; target=" + next);
-                } else if (scroll(root, key)) {
-                    selection.setEmpty();
-                    selectionKey = "";
-                    handler.removeCallbacks(refresh);
-                    handler.postDelayed(refresh, 220);
-                }
+                move(root, targets, current, key);
             }
         }
         for (AccessibilityNodeInfo target : targets) recycle(target);
@@ -135,7 +159,29 @@ public final class NetflixRemoteService extends AccessibilityService {
         return true;
     }
 
+    private void move(AccessibilityNodeInfo root, Targets targets, int current, int key) {
+        int next = current < 0 ? 0 : nextTarget(targets, current, key);
+        if (key == KeyEvent.KEYCODE_DPAD_UP && current >= 0 && targets.inRow.get(current)
+                && (next < 0 || !targets.inGrid.get(next)) && pageUp(targets.get(current))) return;
+        if (next >= 0) {
+            targets.get(next).performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId());
+            select(targets.get(next), root.getWindowId());
+            Log.i(RestoreReceiver.TAG, "Remote direction=" + key + "; target=" + next);
+        } else if (scroll(root, key)) {
+            selection.setEmpty();
+            selectionKey = "";
+            handler.removeCallbacks(refresh);
+            handler.postDelayed(refresh, 220);
+        }
+    }
+
     private void refreshSelection() {
+        if (!pagingUp) refreshSelection(false);
+    }
+
+    private void refreshSelection(boolean afterScroll) {
+        boolean anotherUp = afterScroll && repeatUp;
+        repeatUp = false;
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (!isNetflix(root)) {
             recycle(root);
@@ -144,18 +190,39 @@ public final class NetflixRemoteService extends AccessibilityService {
             selectionKey = "";
             windowId = -1;
             navigating = false;
+            openedCard = null;
+            returningToGrid = false;
             return;
         }
-        List<AccessibilityNodeInfo> targets = targets(root);
+        Targets targets = targets(root);
         if (windowId != root.getWindowId()) {
+            afterScroll = false;
             selection.setEmpty();
             selectionKey = "";
             windowId = root.getWindowId();
         }
         int current = matchingTarget(targets);
+        // Details and the main catalogue can use the same window. After Back,
+        // restore a matching cover only if it is still on the visible shelf.
+        if (returningToGrid && !targets.inRow.isEmpty()) {
+            for (int i = targets.inRow.nextSetBit(0); i >= 0; i = targets.inRow.nextSetBit(i + 1)) {
+                if (targetKey(targets.get(i)).equals(openedCard)) {
+                    current = i;
+                    break;
+                }
+            }
+            openedCard = null;
+            returningToGrid = false;
+        }
+        if (afterScroll) {
+            int previous = previousRow(targets, current);
+            if (previous >= 0) current = previous;
+            else anotherUp = false;
+        }
         if (!targets.isEmpty()) {
             if (current < 0) current = 0;
             select(targets.get(current), windowId);
+            if (afterScroll && anotherUp) move(root, targets, current, KeyEvent.KEYCODE_DPAD_UP);
         } else hideRing();
         for (AccessibilityNodeInfo target : targets) recycle(target);
         recycle(root);
@@ -165,30 +232,86 @@ public final class NetflixRemoteService extends AccessibilityService {
         return root != null && root.getPackageName() != null && NETFLIX.contentEquals(root.getPackageName());
     }
 
-    private List<AccessibilityNodeInfo> targets(AccessibilityNodeInfo root) {
-        List<AccessibilityNodeInfo> nodes = new ArrayList<>();
+    private Targets targets(AccessibilityNodeInfo root) {
+        Targets nodes = new Targets();
         Rect screen = new Rect();
         root.getBoundsInScreen(screen);
-        collect(root, screen, nodes, 0);
+        collect(root, screen, nodes, 0, 0);
         return nodes;
     }
 
-    private void collect(AccessibilityNodeInfo node, Rect screen, List<AccessibilityNodeInfo> result, int depth) {
+    private void collect(AccessibilityNodeInfo node, Rect screen, Targets result, int depth, int grids) {
         if (node == null || depth > 40 || result.size() >= 250 || !node.isVisibleToUser()) return;
+        if ("android.widget.GridView".equals(String.valueOf(node.getClassName()))) grids++;
         Rect bounds = new Rect();
         node.getBoundsInScreen(bounds);
         boolean usable = node.isEnabled() && node.isClickable() && bounds.intersect(screen)
                 && bounds.width() >= 12 && bounds.height() >= 12;
         // Avoid taking a full-screen click surface ahead of the actual buttons below it.
         if (usable && (bounds.width() < screen.width() * 0.92 || bounds.height() < screen.height() * 0.85)) {
+            if (grids > 0) result.inGrid.set(result.size());
+            if (grids > 1) result.inRow.set(result.size());
             result.add(AccessibilityNodeInfo.obtain(node));
             return;
         }
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo child = node.getChild(i);
-            collect(child, screen, result, depth + 1);
+            collect(child, screen, result, depth + 1, grids);
             recycle(child);
         }
+    }
+
+    private void cancelPage() {
+        handler.removeCallbacks(afterPage);
+        pagingUp = false;
+        repeatUp = false;
+    }
+
+    private boolean pageUp(AccessibilityNodeInfo card) {
+        int grids = 0;
+        AccessibilityNodeInfo parent = card.getParent();
+        while (parent != null) {
+            if ("android.widget.GridView".equals(String.valueOf(parent.getClassName())) && ++grids == 2) {
+                boolean moved = (parent.getActions() & AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) != 0
+                        && parent.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+                recycle(parent);
+                if (moved) {
+                    pagingUp = true;
+                    handler.removeCallbacks(refresh);
+                    handler.postDelayed(afterPage, 500);
+                    Log.i(RestoreReceiver.TAG, "Catalogue page up");
+                }
+                return moved;
+            }
+            AccessibilityNodeInfo next = parent.getParent();
+            recycle(parent);
+            parent = next;
+        }
+        return false;
+    }
+
+    // If the old card is still visible, look above it. Otherwise it just left
+    // the bottom of the screen, so pick the lowest visible row in its column.
+    private int previousRow(Targets targets, int old) {
+        int limit = Integer.MAX_VALUE;
+        Rect r = new Rect();
+        if (old >= 0 && targets.inRow.get(old)) {
+            targets.get(old).getBoundsInScreen(r);
+            limit = r.top;
+        }
+        int best = -1;
+        double score = Double.POSITIVE_INFINITY;
+        for (int i = targets.inRow.nextSetBit(0); i >= 0; i = targets.inRow.nextSetBit(i + 1)) {
+            targets.get(i).getBoundsInScreen(r);
+            if (r.centerY() >= limit || r.height() < selection.height() / 3) continue;
+            double distance = Math.abs(r.exactCenterX() - selection.exactCenterX()) * 2 - r.exactCenterY();
+            if (distance < score) {
+                score = distance;
+                best = i;
+            }
+        }
+        Log.i(RestoreReceiver.TAG, "Catalogue focus after scroll; old=" + old + "; target=" + best);
+        return best;
     }
 
     private int matchingTarget(List<AccessibilityNodeInfo> targets) {
@@ -209,7 +332,7 @@ public final class NetflixRemoteService extends AccessibilityService {
                 + node.getText() + "|" + node.getContentDescription();
     }
 
-    private int nextTarget(List<AccessibilityNodeInfo> targets, int current, int key) {
+    private int nextTarget(Targets targets, int current, int key) {
         Rect origin = new Rect();
         targets.get(current).getBoundsInScreen(origin);
         int best = -1;
@@ -232,6 +355,9 @@ public final class NetflixRemoteService extends AccessibilityService {
             boolean spansOrigin = !horizontal && bounds.left <= origin.left && bounds.right >= origin.right;
             double score = Math.abs(primary) + Math.abs(secondary) * (spansOrigin ? 0.25 : 2)
                     + (overlap ? 0 : 10000);
+            // A fixed toolbar can overlap a clipped cover. Stay in the catalogue
+            // whenever it still has an item in the requested vertical direction.
+            if (!horizontal && targets.inRow.get(current) && !targets.inGrid.get(i)) score += 100000;
             if (score < bestScore) {
                 best = i;
                 bestScore = score;
@@ -281,20 +407,21 @@ public final class NetflixRemoteService extends AccessibilityService {
         ring = null;
     }
 
-    @Override public void onInterrupt() { hideRing(); }
+    @Override public void onInterrupt() { cancelPage(); hideRing(); }
 
     @Override
     protected void dump(FileDescriptor descriptor, PrintWriter out, String[] args) {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         out.println("Netflix active=" + isNetflix(root) + "; selection=" + selection);
         if (isNetflix(root)) {
-            List<AccessibilityNodeInfo> nodes = targets(root);
+            Targets nodes = targets(root);
             out.println("Navigable targets=" + nodes.size());
             for (int i = 0; i < nodes.size(); i++) {
                 AccessibilityNodeInfo node = nodes.get(i);
                 Rect bounds = new Rect();
                 node.getBoundsInScreen(bounds);
                 out.println(i + " " + bounds + " " + node.getClassName()
+                        + " grid=" + nodes.inGrid.get(i) + " row=" + nodes.inRow.get(i)
                         + " text=" + node.getText() + " description=" + node.getContentDescription());
                 recycle(node);
             }
