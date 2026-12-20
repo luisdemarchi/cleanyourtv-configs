@@ -32,7 +32,15 @@ Na placa testada, a Netflix para Android TV (`com.netflix.ninja` 10.0.6 e 13.2.5
 
 O [ajuste dos atalhos](atalhos-porta-retrato.patch) destina-se à variante personalizada que já possui `PictureFrameHome` e `openFrameShortcut`. O instalador dos perfis públicos mantém seu próprio tema. Para uma variante compatível, confira o patch com `git apply --check` na raiz do código da tela inicial e aplique-o antes de compilar com a chave original. É possível desfazer o ajuste com `git apply -R` e recompilar.
 
-Nessa variante, o ícone Netflix abre `com.netflix.mediaclient` e o ícone YouTube abre o [NewPipe](https://newpipe.net/), um cliente independente para assistir sem conta Google. Os atalhos verificam a assinatura dos aplicativos alternativos na placa Hi3751V350. As versões de TV continuam acessíveis por **Outros** se estiverem instaladas. O patch não instala os aplicativos, não abre um navegador e não altera o firmware.
+Na placa Hi3751V350 com Android 9 ou superior, o ícone Netflix abre `com.netflix.mediaclient`. O ícone YouTube dá preferência ao [SmartTube do F-Droid](https://f-droid.org/packages/app.smarttube.fdroid/) (`app.smarttube.fdroid`), um aplicativo independente para Android TV. Se ele estiver indisponível, o atalho tenta o [NewPipe](https://newpipe.net/) e depois o aplicativo original. A tela inicial verifica a assinatura de cada alternativa antes de abri-la. Em outras placas, mantém os destinos originais. As versões oficiais instaladas continuam acessíveis por **Outros**.
+
+Na TV testada, o YouTube do Google exibiu a mensagem de aparelho incompatível nas versões 5.30.340, 6.33.300 e 7.32.301. O SmartTube do F-Droid 32.80 permitiu buscar pelo teclado na tela, assistir, pausar, retomar e voltar aos resultados com as setas, OK e Voltar, sem vincular uma conta. Instale o aplicativo separadamente pela distribuição indicada. O patch não instala aplicativos nem altera o firmware.
+
+Se o aplicativo abrir em outro idioma, no Android 13 ou superior é possível definir português do Brasil só para ele. Substitua `IP` pelo endereço da TV conectada.
+
+```sh
+adb -s IP:5555 shell cmd locale set-app-locales app.smarttube.fdroid --user 0 --locales pt-BR
+```
 
 ## Compilar
 

@@ -12,7 +12,7 @@
          if (adapter.launchPackage(pkg)) return;
          Intent launch = OpenOnStart.intent(getPackageManager(), pkg);
          if (launch == null && pkg.equals("com.netflix.ninja"))
-@@ -1108,6 +1113,28 @@
+@@ -1108,6 +1113,34 @@
          if (launch != null) open(launch);
          else open(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + pkg))
                  .setPackage("com.android.vending"));
@@ -22,15 +22,21 @@
 +    // and only redirect the two picture-frame shortcuts to verified native apps.
 +    private Intent compatibleFrameApp(String pkg) {
 +        if (Build.VERSION.SDK_INT < 28 || !"Hi3751V350".equals(Build.DEVICE)) return null;
-+        String target;
-+        String fingerprint;
 +        if ("com.netflix.ninja".equals(pkg)) {
-+            target = "com.netflix.mediaclient";
-+            fingerprint = "280bf00d987a64f235ea34f9f4d3bb2f95d48fb304e5ee8a2b1d1e5f3d19cfd0";
-+        } else if ("com.google.android.youtube.tv".equals(pkg)) {
-+            target = "org.schabi.newpipe";
-+            fingerprint = "cb84069bd68116bafae5ee4ee5b08a567aa6d898404e7cb12f9e756df5cf5cab";
-+        } else return null;
++            return verifiedFrameApp("com.netflix.mediaclient",
++                    "280bf00d987a64f235ea34f9f4d3bb2f95d48fb304e5ee8a2b1d1e5f3d19cfd0");
++        }
++        if ("com.google.android.youtube.tv".equals(pkg)) {
++            Intent tv = verifiedFrameApp("app.smarttube.fdroid",
++                    "33791872daccf601a31bd73d329245f80f69044f76e1a794586fb857f09deaa8");
++            if (tv != null) return tv;
++            return verifiedFrameApp("org.schabi.newpipe",
++                    "cb84069bd68116bafae5ee4ee5b08a567aa6d898404e7cb12f9e756df5cf5cab");
++        }
++        return null;
++    }
++
++    private Intent verifiedFrameApp(String target, String fingerprint) {
 +        byte[] digest = new byte[32];
 +        for (int i = 0; i < digest.length; i++) {
 +            digest[i] = (byte) Integer.parseInt(fingerprint.substring(i * 2, i * 2 + 2), 16);
