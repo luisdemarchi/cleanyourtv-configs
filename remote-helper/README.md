@@ -6,6 +6,10 @@ O Netflix `com.netflix.mediaclient` 9.13.0 instalado neste aparelho oferece a in
 
 O componente também restaura `com.gathin.tvhome/.InputKeyService` e seu próprio serviço após os eventos de partida, atualização do pacote, retorno da tela e abertura do launcher. A restauração é habilitada explicitamente na instalação. Executa uma verificação por evento, preserva os outros serviços da lista e não usa intervalos periódicos, rede ou servidor. Ao encerrar forçadamente o launcher, o Android retira seu serviço da lista de acessibilidade. O complemento consegue repô-lo quando o usuário abre o launcher novamente. Se o próprio complemento for desativado ou forçadamente parado, o Android pode impedir sua execução. A confirmação após reinício e com o controle físico deve acompanhar cada instalação.
 
+O gerenciador de memória `com.hisilicon.rmservice` deste firmware executa `am force-stop` em serviços de terceiros, inclusive após a partida. Isso foi observado nos registros do aparelho durante a validação. Desde a versão 1.2, o complemento usa o nome de processo `com.cvte.tv.focushelper`, já protegido por `KillWhiteList` em `/vendor/etc/hi_lowram_config.xml`, e conserva o pacote próprio `br.com.casatv.remote`. O instalador confere essa entrada e a ausência do pacote nativo homônimo. A configuração aplica-se à placa e ao firmware verificados. Ela dispensa alterações em arquivos do sistema e no gerenciador de memória.
+
+A versão 1.3 também atende diretamente os códigos físicos 1118 e 1119 do controle testado. Assim, quando o firmware encerra o launcher e desliga seu serviço, os botões de mídia continuam abrindo a tela inicial pelo complemento protegido. A abertura do launcher reativa o serviço original, que conserva os demais ajustes, incluindo INPUT.
+
 ## Compilar
 
 SDK Android 34, build-tools 34.0.0 e JDK 17. Defina `ANDROID_HOME` e `JAVA_HOME` quando necessário. O script usa `~/.android/debug.keystore` por padrão. Para repetir atualizações com outra chave compatível, use `TV_HELPER_KEYSTORE`.

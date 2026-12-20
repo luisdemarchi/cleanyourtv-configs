@@ -2,6 +2,8 @@ package br.com.casatv.remote;
 
 import android.accessibilityservice.AccessibilityService;
 import android.content.BroadcastReceiver;
+import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -72,6 +74,20 @@ public final class NetflixRemoteService extends AccessibilityService {
 
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
+        // Keep the media keys working even after the firmware force-stops the launcher and its helper.
+        if (event.getScanCode() == 1118 || event.getScanCode() == 1119) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(
+                            "com.gathin.tvhome", "com.gathin.tvhome.MainActivity"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+                    Log.i(RestoreReceiver.TAG, "Media key opened launcher; scan=" + event.getScanCode());
+                } catch (ActivityNotFoundException | SecurityException failure) {
+                    Log.e(RestoreReceiver.TAG, "Could not open launcher", failure);
+                }
+            }
+            return true;
+        }
         int key = event.getKeyCode();
         boolean direction = key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT
                 || key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN;

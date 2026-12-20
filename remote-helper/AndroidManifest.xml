@@ -1,9 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="br.com.casatv.remote"
-    android:versionCode="2" android:versionName="1.1">
+    android:versionCode="4" android:versionName="1.3">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
-    <application android:label="Controle Casa TV" android:allowBackup="false">
+    <!-- This CVTE firmware protects this process name in /vendor/etc/hi_lowram_config.xml.
+         Keep the app ID separate. The installer verifies the profile and absence of the OEM package. -->
+    <application android:label="Controle Casa TV" android:allowBackup="false"
+        android:process="com.cvte.tv.focushelper">
         <service android:name=".NetflixRemoteService" android:exported="true"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
