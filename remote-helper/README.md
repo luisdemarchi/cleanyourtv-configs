@@ -4,6 +4,8 @@ Complemento local para a CVTE SMART_TV Hi3751V350 / Hi3751V352E_DMO com Android 
 
 O Netflix `com.netflix.mediaclient` 9.13.0 instalado neste aparelho oferece a interface móvel. Na tela de perfis, o foco de teclado entra no GridView, mas as setas e OK deixam os perfis sem seleção. O complemento escolhe elementos clicáveis da árvore de acessibilidade, mostra uma borda branca, move a seleção por posição e executa `ACTION_CLICK` ao apertar OK. Voltar continua sendo tratado pelo aplicativo. A árvore e a borda são usadas apenas enquanto o Netflix está em primeiro plano. Os demais aplicativos recebem as teclas normalmente.
 
+Na versão 1.5, quando um botão largo fica logo abaixo da seleção, a diferença entre os centros horizontais tem menos peso. Nos detalhes de um título, isso permite chegar a **Assistir** pela seta para baixo, mesmo quando **Minha lista** está alinhada com a seleção duas linhas abaixo.
+
 Com a recuperação habilitada, o componente restaura `com.gathin.tvhome/.InputKeyService` e seu próprio serviço após os eventos de partida, atualização do pacote, retorno da tela e abertura do launcher. A restauração é habilitada explicitamente na instalação. Executa uma verificação por evento, preserva os outros serviços da lista e não usa intervalos periódicos, rede ou servidor. Ao encerrar forçadamente o launcher, o Android retira seu serviço da lista de acessibilidade. O complemento consegue repô-lo quando o usuário abre o launcher novamente. A confirmação após reinício e com o controle físico deve acompanhar cada instalação.
 
 O gerenciador de memória `com.hisilicon.rmservice` deste firmware executa `am force-stop` em serviços de terceiros, inclusive após a partida. Isso foi observado nos registros do aparelho durante a validação. Desde a versão 1.2, o complemento usa o nome de processo `com.cvte.tv.focushelper`, já protegido por `KillWhiteList` em `/vendor/etc/hi_lowram_config.xml`, e conserva o pacote próprio `br.com.casatv.remote`. O instalador confere essa entrada e a ausência do pacote nativo homônimo. A configuração aplica-se à placa e ao firmware verificados. Ela dispensa alterações em arquivos do sistema e no gerenciador de memória.
@@ -17,6 +19,14 @@ O botão Power aciona outra rotina do firmware, além do gerenciador de memória
 O instalador do complemento atualiza apenas o Controle Casa TV. Para instalações anteriores, a recuperação após Power requer também a integração no código da tela inicial. Em uma tela personalizada, mantenha o código e os recursos da sua versão e aplique as alterações de `launcher-wake.patch` nela, preservando a chave original. O instalador principal usa o tema público. Reinstalá-lo pode substituir um tema personalizado.
 
 A recuperação depende de pelo menos um componente disponível. Se os dois forem encerrados juntos, use Home para reabrir o launcher. Se um pacote for desativado, a assinatura mudar ou o firmware retirar as permissões, revise a instalação.
+
+## Atalhos opcionais do tema porta-retrato
+
+Na placa testada, a Netflix para Android TV (`com.netflix.ninja` 10.0.6 e 13.2.5) mostrou o erro −13. A versão 13.2.5 também falhou com os dois serviços personalizados desligados. A alternativa testada usa o aplicativo Android da Netflix já instalado e o controle por setas. A interface continua sendo a edição móvel. Em outra TV, verifique primeiro se a edição de TV funciona.
+
+O [ajuste dos atalhos](atalhos-porta-retrato.patch) destina-se à variante personalizada que já possui `PictureFrameHome` e `openFrameShortcut`. O instalador dos perfis públicos mantém seu próprio tema. Para uma variante compatível, confira o patch com `git apply --check` na raiz do código da tela inicial e aplique-o antes de compilar com a chave original. É possível desfazer o ajuste com `git apply -R` e recompilar.
+
+Nessa variante, o ícone Netflix abre `com.netflix.mediaclient` e o ícone YouTube abre o [NewPipe](https://newpipe.net/), um cliente independente para assistir sem conta Google. Os atalhos verificam a assinatura dos aplicativos alternativos na placa Hi3751V350. As versões de TV continuam acessíveis por **Outros** se estiverem instaladas. O patch não instala os aplicativos, não abre um navegador e não altera o firmware.
 
 ## Compilar
 

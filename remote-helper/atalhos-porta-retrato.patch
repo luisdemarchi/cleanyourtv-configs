@@ -1,0 +1,54 @@
+--- a/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
++++ b/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
+@@ -1101,6 +1101,11 @@
+             return;
+         }
+         String pkg = FRAME_PACKAGES[index];
++        Intent compatible = compatibleFrameApp(pkg);
++        if (compatible != null) {
++            open(compatible);
++            return;
++        }
+         if (adapter.launchPackage(pkg)) return;
+         Intent launch = OpenOnStart.intent(getPackageManager(), pkg);
+         if (launch == null && pkg.equals("com.netflix.ninja"))
+@@ -1108,6 +1113,28 @@
+         if (launch != null) open(launch);
+         else open(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + pkg))
+                 .setPackage("com.android.vending"));
++    }
++
++    // The TV clients on this set fail at startup. Keep both in the app library
++    // and only redirect the two picture-frame shortcuts to verified native apps.
++    private Intent compatibleFrameApp(String pkg) {
++        if (Build.VERSION.SDK_INT < 28 || !"Hi3751V350".equals(Build.DEVICE)) return null;
++        String target;
++        String fingerprint;
++        if ("com.netflix.ninja".equals(pkg)) {
++            target = "com.netflix.mediaclient";
++            fingerprint = "280bf00d987a64f235ea34f9f4d3bb2f95d48fb304e5ee8a2b1d1e5f3d19cfd0";
++        } else if ("com.google.android.youtube.tv".equals(pkg)) {
++            target = "org.schabi.newpipe";
++            fingerprint = "cb84069bd68116bafae5ee4ee5b08a567aa6d898404e7cb12f9e756df5cf5cab";
++        } else return null;
++        byte[] digest = new byte[32];
++        for (int i = 0; i < digest.length; i++) {
++            digest[i] = (byte) Integer.parseInt(fingerprint.substring(i * 2, i * 2 + 2), 16);
++        }
++        PackageManager pm = getPackageManager();
++        if (!pm.hasSigningCertificate(target, digest, PackageManager.CERT_INPUT_SHA256)) return null;
++        return OpenOnStart.intent(pm, target);
+     }
+
+     private android.media.AudioFocusRequest frameAudioFocus;
+--- a/launcher/app/src/main/java/com/gathin/tvhome/AppLibraryDialog.java
++++ b/launcher/app/src/main/java/com/gathin/tvhome/AppLibraryDialog.java
+@@ -337,6 +337,8 @@
+
+     private static String loadLabel(PackageManager pm, ResolveInfo app) {
+         String pkg = app.activityInfo.packageName;
++        if ("com.netflix.ninja".equals(pkg)) return "Netflix (Android TV)";
++        if ("com.netflix.mediaclient".equals(pkg)) return "Netflix (Android)";
+         try { return Cards.cleanLabel(String.valueOf(app.loadLabel(pm)), pkg); }
+         catch (RuntimeException unavailable) { return pkg; }
+     }

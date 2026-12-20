@@ -227,7 +227,11 @@ public final class NetflixRemoteService extends AccessibilityService {
                     : bounds.exactCenterX() - origin.exactCenterX();
             boolean overlap = horizontal ? bounds.top < origin.bottom && bounds.bottom > origin.top
                     : bounds.left < origin.right && bounds.right > origin.left;
-            double score = Math.abs(primary) + Math.abs(secondary) * 2 + (overlap ? 0 : 10000);
+            // A full-width Play action directly under a narrow label must beat the
+            // small controls in the next row, even if its centre is further right.
+            boolean spansOrigin = !horizontal && bounds.left <= origin.left && bounds.right >= origin.right;
+            double score = Math.abs(primary) + Math.abs(secondary) * (spansOrigin ? 0.25 : 2)
+                    + (overlap ? 0 : 10000);
             if (score < bestScore) {
                 best = i;
                 bestScore = score;
