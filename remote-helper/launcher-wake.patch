@@ -1,0 +1,63 @@
+diff --git a/launcher/app/src/main/AndroidManifest.xml b/launcher/app/src/main/AndroidManifest.xml
+--- a/launcher/app/src/main/AndroidManifest.xml
++++ b/launcher/app/src/main/AndroidManifest.xml
+@@ -27,2 +27,3 @@
+     <queries>
++        <package android:name="br.com.casatv.remote" />
+         <!-- The standard settings handlers, so package visibility doesn't hide them and send the pills to a vendor fallback by mistake. -->
+diff --git a/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java b/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
+--- a/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
++++ b/launcher/app/src/main/java/com/gathin/tvhome/MainActivity.java
+@@ -334,2 +334,3 @@
+     private boolean openOnStartOnWake;
++    private boolean restoreRemoteOnWake;
+     private volatile Intent startPending;
+@@ -352,5 +353,29 @@
+         public void onReceive(Context context, Intent intent) {
+-            openStartAppOnWake();
++            checkRemoteAfterStandby();
++            if (openOnStartOnWake) openStartAppOnWake();
+         }
+     };
++    // The TV may stop third-party services on standby. Only contact our paired,
++    // same-signer companion. It decides whether recovery is enabled by its owner.
++    private void checkRemoteAfterStandby() {
++        if (!restoreRemoteOnWake) return;
++        final String companion = "br.com.casatv.remote";
++        try {
++            String services = Settings.Secure.getString(getContentResolver(),
++                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
++            ComponentName remote = new ComponentName(companion, companion + ".NetflixRemoteService");
++            if (services != null) {
++                for (String name : services.split(":")) {
++                    if (remote.equals(ComponentName.unflattenFromString(name))) return;
++                }
++            }
++            if (getPackageManager().checkSignatures(getPackageName(), companion)
++                    != PackageManager.SIGNATURE_MATCH) return;
++            sendBroadcast(new Intent(companion + ".CHECK")
++                    .setClassName(companion, companion + ".RestoreReceiver")
++                    .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES));
++        } catch (SecurityException ignored) {
++            // Home keeps working even if the optional companion cannot be reached.
++        }
++    }
+     /** hidden_apps as the adapter sees them (config.xml or a theme's config.json): a hidden app gets no card either. */
+@@ -532,2 +557,3 @@
+         // off the list (needs WRITE_SECURE_SETTINGS, granted by build-and-install with RESTORE_KEY_SERVICES=1).
++        restoreRemoteOnWake = cfg.restoreKeyServices;
+         if (cfg.restoreKeyServices) ServiceRepair.restore(this);
+@@ -1012,3 +1038,3 @@
+         }
+-        if (openOnStartOnWake) {
++        if (openOnStartOnWake || restoreRemoteOnWake) {
+             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+@@ -1222,2 +1248,3 @@
+         if (waitingForUnlock) return;
++        checkRemoteAfterStandby();
+         resumed = true;
+@@ -1542,3 +1569,3 @@
+         unregisterReceiver(packageReceiver);
+-        if (openOnStartOnWake) unregisterReceiver(wakeReceiver);
++        if (openOnStartOnWake || restoreRemoteOnWake) unregisterReceiver(wakeReceiver);
+         wallpaperPlayer.close();

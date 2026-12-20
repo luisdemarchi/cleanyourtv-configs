@@ -74,8 +74,9 @@ public final class NetflixRemoteService extends AccessibilityService {
 
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
-        // Keep the media keys working even after the firmware force-stops the launcher and its helper.
+        // This is a fallback, never a second HOME for the same press.
         if (event.getScanCode() == 1118 || event.getScanCode() == 1119) {
+            if (RestoreReceiver.launcherHandlesMediaKeys(this)) return false;
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
                 try {
                     startActivity(new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(

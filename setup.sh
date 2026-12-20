@@ -98,6 +98,9 @@ git -C "$src" fetch --quiet --depth 1 --no-tags origin "$revision"
 git -C "$src" checkout --quiet --detach FETCH_HEAD
 [[ "$(git -C "$src" rev-parse HEAD)" == "$revision" ]] || fail "O código baixado não corresponde à revisão fixada."
 git -C "$src" apply "$root/launcher.patch"
+if [[ "$profile" == cvte-hi3751v350 ]]; then
+  git -C "$src" apply "$root/remote-helper/launcher-wake.patch"
+fi
 python3 -m venv "$src/tools/venv"
 "$src/tools/venv/bin/pip" --disable-pip-version-check install -r "$src/tools/requirements.txt"
 

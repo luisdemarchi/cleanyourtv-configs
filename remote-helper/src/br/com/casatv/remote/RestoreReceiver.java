@@ -17,7 +17,23 @@ public final class RestoreReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        if ("br.com.casatv.remote.CHECK".equals(intent.getAction())) {
+            Log.i(TAG, "Launcher requested a wake check");
+        }
         restore(context);
+    }
+
+    // Android sends a physical event to every registered filter. Only the launcher should
+    // act when it is available, since on this board HOME toggles between launcher and TV.
+    static boolean launcherHandlesMediaKeys(Context context) {
+        ComponentName launcher = ComponentName.unflattenFromString(REMAPPER);
+        String enabled = Settings.Secure.getString(context.getContentResolver(),
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        if (enabled == null) return false;
+        for (String entry : enabled.split(":")) {
+            if (launcher.equals(ComponentName.unflattenFromString(entry))) return true;
+        }
+        return false;
     }
 
     static Context storage(Context context) {

@@ -4,11 +4,19 @@ Complemento local para a CVTE SMART_TV Hi3751V350 / Hi3751V352E_DMO com Android 
 
 O Netflix `com.netflix.mediaclient` 9.13.0 instalado neste aparelho oferece a interface móvel. Na tela de perfis, o foco de teclado entra no GridView, mas as setas e OK deixam os perfis sem seleção. O complemento escolhe elementos clicáveis da árvore de acessibilidade, mostra uma borda branca, move a seleção por posição e executa `ACTION_CLICK` ao apertar OK. Voltar continua sendo tratado pelo aplicativo. A árvore e a borda são usadas apenas enquanto o Netflix está em primeiro plano. Os demais aplicativos recebem as teclas normalmente.
 
-O componente também restaura `com.gathin.tvhome/.InputKeyService` e seu próprio serviço após os eventos de partida, atualização do pacote, retorno da tela e abertura do launcher. A restauração é habilitada explicitamente na instalação. Executa uma verificação por evento, preserva os outros serviços da lista e não usa intervalos periódicos, rede ou servidor. Ao encerrar forçadamente o launcher, o Android retira seu serviço da lista de acessibilidade. O complemento consegue repô-lo quando o usuário abre o launcher novamente. Se o próprio complemento for desativado ou forçadamente parado, o Android pode impedir sua execução. A confirmação após reinício e com o controle físico deve acompanhar cada instalação.
+Com a recuperação habilitada, o componente restaura `com.gathin.tvhome/.InputKeyService` e seu próprio serviço após os eventos de partida, atualização do pacote, retorno da tela e abertura do launcher. A restauração é habilitada explicitamente na instalação. Executa uma verificação por evento, preserva os outros serviços da lista e não usa intervalos periódicos, rede ou servidor. Ao encerrar forçadamente o launcher, o Android retira seu serviço da lista de acessibilidade. O complemento consegue repô-lo quando o usuário abre o launcher novamente. A confirmação após reinício e com o controle físico deve acompanhar cada instalação.
 
 O gerenciador de memória `com.hisilicon.rmservice` deste firmware executa `am force-stop` em serviços de terceiros, inclusive após a partida. Isso foi observado nos registros do aparelho durante a validação. Desde a versão 1.2, o complemento usa o nome de processo `com.cvte.tv.focushelper`, já protegido por `KillWhiteList` em `/vendor/etc/hi_lowram_config.xml`, e conserva o pacote próprio `br.com.casatv.remote`. O instalador confere essa entrada e a ausência do pacote nativo homônimo. A configuração aplica-se à placa e ao firmware verificados. Ela dispensa alterações em arquivos do sistema e no gerenciador de memória.
 
-A versão 1.3 também atende diretamente os códigos físicos 1118 e 1119 do controle testado. Assim, quando o firmware encerra o launcher e desliga seu serviço, os botões de mídia continuam abrindo a tela inicial pelo complemento protegido. A abertura do launcher reativa o serviço original, que conserva os demais ajustes, incluindo INPUT.
+## Recuperação a partir da versão 1.4
+
+A CVTE trata a ação Home como uma alternância entre o canal e a tela inicial. A versão 1.3 tratava as teclas físicas 1118 e 1119 em dois serviços ao mesmo tempo. Ao sair do canal, a segunda ação reabria a TV imediatamente. Na versão 1.4, o serviço do launcher tem prioridade. O complemento só abre a tela inicial quando o Android retirou `InputKeyService` da lista. Na configuração testada, ambos os códigos precisam ter o destino `home` em `app_keys`.
+
+O botão Power aciona outra rotina do firmware, além do gerenciador de memória. Ela encerra o complemento na entrada em espera e remove a sua permissão ativa de acessibilidade. Por isso, o perfil CVTE do instalador principal aplica [a integração de retorno](launcher-wake.patch). Ao ligar a tela ou voltar ao início, o launcher verifica se o complemento está ausente da lista. Com `restore_key_services` ligado e as assinaturas dos dois pacotes iguais, ele envia uma solicitação explícita de recuperação. O complemento exige `WRITE_SECURE_SETTINGS` do remetente e verifica sua própria opção de recuperação antes de agir.
+
+O instalador do complemento atualiza apenas o Controle Casa TV. Para instalações anteriores, a recuperação após Power requer também a integração no código da tela inicial. Em uma tela personalizada, mantenha o código e os recursos da sua versão e aplique as alterações de `launcher-wake.patch` nela, preservando a chave original. O instalador principal usa o tema público. Reinstalá-lo pode substituir um tema personalizado.
+
+A recuperação depende de pelo menos um componente disponível. Se os dois forem encerrados juntos, use Home para reabrir o launcher. Se um pacote for desativado, a assinatura mudar ou o firmware retirar as permissões, revise a instalação.
 
 ## Compilar
 
@@ -29,10 +37,18 @@ bash install.sh IP:5555
 Para interromper a recuperação automática, sem apagar contas ou dados, execute o comando abaixo usando o endereço da TV.
 
 ```sh
-adb -s IP:5555 shell am broadcast -a br.com.casatv.remote.CONFIGURE -n br.com.casatv.remote/.SetupReceiver --ez enabled false
+adb -s IP:5555 shell am broadcast --include-stopped-packages -a br.com.casatv.remote.CONFIGURE -n br.com.casatv.remote/.SetupReceiver --ez enabled false
 adb -s IP:5555 shell pm disable-user --user 0 br.com.casatv.remote
 ```
 
 Para restaurar a lista anterior de acessibilidade, execute o script `restore.sh` gravado no backup dessa instalação. A conta e os dados do Netflix permanecem no pacote original.
 
 `adb shell input keyevent` não passa pelo filtro deste serviço neste firmware. Validar com o controle físico. Para diagnóstico local, `adb shell dumpsys activity service br.com.casatv.remote/.NetflixRemoteService` mostra os alvos navegáveis. Evite publicar essa saída porque ela pode conter nomes dos perfis. Os registros `CasaTVRemote` mostram apenas direção, índice do alvo e sucesso da ação.
+
+
+## Conferência na TV
+
+1. A partir de um canal, aperte a tecla Netflix e espere a tela inicial estabilizar. Aperte de novo para voltar ao canal. Faça o mesmo com YouTube.
+2. Desligue pelo Power, espere cerca de 20 segundos e ligue de novo. Repita a sequência e teste INPUT.
+3. Abra a Netflix pelo ícone. Na edição móvel, confira a borda, setas, OK e Voltar. A edição de TV usa a navegação nativa.
+4. Reinicie o Android e repita os testes. O modo de espera e a reinicialização têm comportamentos diferentes neste firmware.
