@@ -1,0 +1,311 @@
+package br.com.casatv.remote;
+
+import android.accessibilityservice.AccessibilityService;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import java.io.FileDescriptor;
+import java.io.PrintWriter;
+import java.util.ArrayList;
+import java.util.List;
+
+public final class NetflixRemoteService extends AccessibilityService {
+    private static final String NETFLIX = "com.netflix.mediaclient";
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Rect selection = new Rect();
+    private String selectionKey = "";
+    private final Runnable refresh = this::refreshSelection;
+    private int windowId = -1;
+    private FocusRing ring;
+    private WindowManager windows;
+    private BroadcastReceiver wake;
+    private boolean navigating;
+
+    @Override
+    protected void onServiceConnected() {
+        windows = getSystemService(WindowManager.class);
+        wake = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                RestoreReceiver.restore(context);
+            }
+        };
+        IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(wake, filter, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(wake, filter);
+        refreshSelection();
+        Log.i(RestoreReceiver.TAG, "Netflix keyboard navigation connected");
+    }
+
+    @Override
+    public void onAccessibilityEvent(AccessibilityEvent event) {
+        CharSequence source = event.getPackageName();
+        if (source == null || getPackageName().contentEquals(source)) return;
+        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                && !NETFLIX.contentEquals(source)) return;
+        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                && !NETFLIX.contentEquals(source)) {
+            hideRing();
+        }
+        // One coalesced update per burst of UI events; no periodic work or network access.
+        handler.removeCallbacks(refresh);
+        handler.postDelayed(refresh, 180);
+    }
+
+    @Override
+    protected boolean onKeyEvent(KeyEvent event) {
+        int key = event.getKeyCode();
+        boolean direction = key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT
+                || key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN;
+        boolean activate = key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER
+                || key == KeyEvent.KEYCODE_NUMPAD_ENTER;
+        if (!direction && !activate) return false;
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (!isNetflix(root)) {
+            recycle(root);
+            hideRing();
+            return false;
+        }
+        List<AccessibilityNodeInfo> targets = targets(root);
+        if (targets.isEmpty()) {
+            recycle(root);
+            return false;
+        }
+        if (event.getAction() == KeyEvent.ACTION_DOWN && !event.isCanceled()) {
+            navigating = true;
+            int current = matchingTarget(targets);
+            if (activate) {
+                if (event.getRepeatCount() == 0) {
+                    AccessibilityNodeInfo target = targets.get(current < 0 ? 0 : current);
+                    select(target, root.getWindowId());
+                    boolean clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                    Log.i(RestoreReceiver.TAG, "Remote OK; semantic click=" + clicked);
+                }
+            } else {
+                int next = current < 0 ? 0 : nextTarget(targets, current, key);
+                if (next >= 0) {
+                    targets.get(next).performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId());
+                    select(targets.get(next), root.getWindowId());
+                    Log.i(RestoreReceiver.TAG, "Remote direction=" + key + "; target=" + next);
+                } else if (scroll(root, key)) {
+                    selection.setEmpty();
+                    selectionKey = "";
+                    handler.removeCallbacks(refresh);
+                    handler.postDelayed(refresh, 220);
+                }
+            }
+        }
+        for (AccessibilityNodeInfo target : targets) recycle(target);
+        recycle(root);
+        return true;
+    }
+
+    private void refreshSelection() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (!isNetflix(root)) {
+            recycle(root);
+            hideRing();
+            selection.setEmpty();
+            selectionKey = "";
+            windowId = -1;
+            navigating = false;
+            return;
+        }
+        List<AccessibilityNodeInfo> targets = targets(root);
+        if (windowId != root.getWindowId()) {
+            selection.setEmpty();
+            selectionKey = "";
+            windowId = root.getWindowId();
+        }
+        int current = matchingTarget(targets);
+        if (!targets.isEmpty()) {
+            if (current < 0) current = 0;
+            select(targets.get(current), windowId);
+        } else hideRing();
+        for (AccessibilityNodeInfo target : targets) recycle(target);
+        recycle(root);
+    }
+
+    private static boolean isNetflix(AccessibilityNodeInfo root) {
+        return root != null && root.getPackageName() != null && NETFLIX.contentEquals(root.getPackageName());
+    }
+
+    private List<AccessibilityNodeInfo> targets(AccessibilityNodeInfo root) {
+        List<AccessibilityNodeInfo> nodes = new ArrayList<>();
+        Rect screen = new Rect();
+        root.getBoundsInScreen(screen);
+        collect(root, screen, nodes, 0);
+        return nodes;
+    }
+
+    private void collect(AccessibilityNodeInfo node, Rect screen, List<AccessibilityNodeInfo> result, int depth) {
+        if (node == null || depth > 40 || result.size() >= 250 || !node.isVisibleToUser()) return;
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        boolean usable = node.isEnabled() && node.isClickable() && bounds.intersect(screen)
+                && bounds.width() >= 12 && bounds.height() >= 12;
+        // Avoid taking a full-screen click surface ahead of the actual buttons below it.
+        if (usable && (bounds.width() < screen.width() * 0.92 || bounds.height() < screen.height() * 0.85)) {
+            result.add(AccessibilityNodeInfo.obtain(node));
+            return;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            collect(child, screen, result, depth + 1);
+            recycle(child);
+        }
+    }
+
+    private int matchingTarget(List<AccessibilityNodeInfo> targets) {
+        if (selection.isEmpty()) return -1;
+        int matchingKey = -1;
+        for (int i = 0; i < targets.size(); i++) {
+            Rect bounds = new Rect();
+            targets.get(i).getBoundsInScreen(bounds);
+            if (!targetKey(targets.get(i)).equals(selectionKey)) continue;
+            if (bounds.equals(selection)) return i;
+            if (matchingKey < 0) matchingKey = i;
+        }
+        return matchingKey;
+    }
+
+    private static String targetKey(AccessibilityNodeInfo node) {
+        return node.getClassName() + "|" + node.getViewIdResourceName() + "|"
+                + node.getText() + "|" + node.getContentDescription();
+    }
+
+    private int nextTarget(List<AccessibilityNodeInfo> targets, int current, int key) {
+        Rect origin = new Rect();
+        targets.get(current).getBoundsInScreen(origin);
+        int best = -1;
+        double bestScore = Double.POSITIVE_INFINITY;
+        boolean horizontal = key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT;
+        boolean forward = key == KeyEvent.KEYCODE_DPAD_RIGHT || key == KeyEvent.KEYCODE_DPAD_DOWN;
+        for (int i = 0; i < targets.size(); i++) {
+            if (i == current) continue;
+            Rect bounds = new Rect();
+            targets.get(i).getBoundsInScreen(bounds);
+            float primary = horizontal ? bounds.exactCenterX() - origin.exactCenterX()
+                    : bounds.exactCenterY() - origin.exactCenterY();
+            if (forward ? primary <= 3 : primary >= -3) continue;
+            float secondary = horizontal ? bounds.exactCenterY() - origin.exactCenterY()
+                    : bounds.exactCenterX() - origin.exactCenterX();
+            boolean overlap = horizontal ? bounds.top < origin.bottom && bounds.bottom > origin.top
+                    : bounds.left < origin.right && bounds.right > origin.left;
+            double score = Math.abs(primary) + Math.abs(secondary) * 2 + (overlap ? 0 : 10000);
+            if (score < bestScore) {
+                best = i;
+                bestScore = score;
+            }
+        }
+        return best;
+    }
+
+    private boolean scroll(AccessibilityNodeInfo node, int key) {
+        if (node.isScrollable()) {
+            int action = key == KeyEvent.KEYCODE_DPAD_DOWN || key == KeyEvent.KEYCODE_DPAD_RIGHT
+                    ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
+            if (node.performAction(action)) return true;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            boolean done = child != null && child.isVisibleToUser() && scroll(child, key);
+            recycle(child);
+            if (done) return true;
+        }
+        return false;
+    }
+
+    private void select(AccessibilityNodeInfo target, int selectedWindow) {
+        windowId = selectedWindow;
+        selectionKey = targetKey(target);
+        target.getBoundsInScreen(selection);
+        // Accessibility focus gives mobile controls a semantic selection even where keyboard focus is blocked.
+        if (navigating) target.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);
+        if (ring == null) {
+            ring = new FocusRing(this);
+            WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT);
+            params.gravity = Gravity.TOP | Gravity.LEFT;
+            params.setTitle("Seleção do controle Netflix");
+            windows.addView(ring, params);
+        }
+        ring.bounds.set(selection);
+        ring.invalidate();
+    }
+
+    private void hideRing() {
+        if (ring != null && windows != null) windows.removeView(ring);
+        ring = null;
+    }
+
+    @Override public void onInterrupt() { hideRing(); }
+
+    @Override
+    protected void dump(FileDescriptor descriptor, PrintWriter out, String[] args) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        out.println("Netflix active=" + isNetflix(root) + "; selection=" + selection);
+        if (isNetflix(root)) {
+            List<AccessibilityNodeInfo> nodes = targets(root);
+            out.println("Navigable targets=" + nodes.size());
+            for (int i = 0; i < nodes.size(); i++) {
+                AccessibilityNodeInfo node = nodes.get(i);
+                Rect bounds = new Rect();
+                node.getBoundsInScreen(bounds);
+                out.println(i + " " + bounds + " " + node.getClassName()
+                        + " text=" + node.getText() + " description=" + node.getContentDescription());
+                recycle(node);
+            }
+        }
+        recycle(root);
+    }
+
+    @Override
+    public void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        hideRing();
+        if (wake != null) unregisterReceiver(wake);
+        super.onDestroy();
+    }
+
+    private static void recycle(AccessibilityNodeInfo node) {
+        if (node != null) node.recycle();
+    }
+
+    private static final class FocusRing extends View {
+        final Rect bounds = new Rect();
+        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        FocusRing(Context context) {
+            super(context);
+            paint.setColor(Color.WHITE);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(5 * getResources().getDisplayMetrics().density);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            canvas.drawRoundRect(bounds.left + 4, bounds.top + 4, bounds.right - 4,
+                    bounds.bottom - 4, 12, 12, paint);
+        }
+    }
+}

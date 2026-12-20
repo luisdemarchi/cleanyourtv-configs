@@ -38,3 +38,7 @@ Na CVTE compatível, troque `generic` por `cvte-hi3751v350`. O instalador compil
 Comece com `generic` e teste os botões no alto. O atalho **Entradas** depende do seletor disponível no firmware. A tecla física INPUT, o seletor do fabricante e o app que retoma a última entrada mudam conforme o modelo. Para adaptar, compare [o perfil genérico](profiles/generic/config.json) com [o perfil CVTE](profiles/cvte-hi3751v350/config.json). No outro aparelho, identifique os componentes nativos antes de definir `source_panel_service`, `app_keys` e o pacote da Televisão em `dock_apps`. O perfil genérico não aplica o remapeamento, a permissão ou a lista de pacotes da CVTE.
 
 O patch conserva a [licença MIT](LICENSE) do CleanYourTV. Este é um repositório independente de configuração.
+
+## Controle do Netflix móvel e persistência das teclas
+
+O complemento [Controle Casa TV](remote-helper/README.md) acrescenta seleção por setas e OK ao Netflix móvel instalado na CVTE testada. Ele também restaura o serviço dos botões do CleanYourTV na partida e no retorno da tela. A instalação é separada, preserva o launcher existente e requer as permissões de acessibilidade e escrita de configurações seguras descritas no complemento. Inclui fontes, compilação local, backup e reversão.
