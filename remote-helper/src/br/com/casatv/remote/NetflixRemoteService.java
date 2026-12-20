@@ -39,6 +39,7 @@ public final class NetflixRemoteService extends AccessibilityService {
 
     @Override
     protected void onServiceConnected() {
+        RestoreReceiver.restore(this);
         windows = getSystemService(WindowManager.class);
         wake = new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) {
@@ -56,6 +57,8 @@ public final class NetflixRemoteService extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent event) {
         CharSequence source = event.getPackageName();
         if (source == null || getPackageName().contentEquals(source)) return;
+        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                && "com.gathin.tvhome".contentEquals(source)) RestoreReceiver.restore(this);
         if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                 && !NETFLIX.contentEquals(source)) return;
         if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED

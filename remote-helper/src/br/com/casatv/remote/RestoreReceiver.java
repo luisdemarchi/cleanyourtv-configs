@@ -54,7 +54,9 @@ public final class RestoreReceiver extends BroadcastReceiver {
                 Settings.Secure.putString(context.getContentResolver(),
                         Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, String.join(":", entries));
             }
-            Settings.Secure.putInt(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+            if (Settings.Secure.getInt(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 0) != 1) {
+                Settings.Secure.putInt(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+            }
             Log.i(TAG, "Remote services checked; restored=" + changed);
         } catch (RuntimeException failure) {
             Log.e(TAG, "Could not restore remote services", failure);
